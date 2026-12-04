@@ -9,6 +9,7 @@ DOTFILES_REF="${DOTFILES_REF:-main}"
 NVIM_REPO="${NVIM_REPO:-https://github.com/idreaminteractive/lazyvimstarter}"
 TIDEWAVE_URL="${TIDEWAVE_URL:-https://github.com/tidewave-ai/tidewave_app/releases/latest/download/tidewave-cli-x86_64-unknown-linux-gnu}"
 REFLECTION_URL="https://reflection.int.exe.xyz"
+LSD_VERSION="${LSD_VERSION:-}"
 
 log() {
   printf '\n==> %s\n' "$*"
@@ -27,6 +28,85 @@ append_once() {
   if ! grep -Fq "$marker" "$file"; then
     printf '\n# Added by setup-exe.sh\n%s\n' "$line" >>"$file"
   fi
+}
+
+# Use a local checkout when available; otherwise fetch from the repo so this
+# script can still be piped in via `ssh ... 'bash -s'`.
+find_local_dotfile() {
+  local rel="$1"
+  local candidate
+
+  if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    candidate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$rel"
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+  for candidate in "$WORKSPACE_DIR/dotfiles/$rel" "$HOME/.dotfiles/$rel"; do
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# install_dotfile <repo-relative-path> <destination>
+install_dotfile() {
+  local rel="$1"
+  local dest="$2"
+  local src
+  local tmp
+
+  mkdir -p "$(dirname "$dest")"
+  if src="$(find_local_dotfile "$rel")"; then
+    printf 'Using local %s from %s\n' "$rel" "$src"
+    cp "$src" "$dest"
+    chmod 0644 "$dest"
+    return 0
+  fi
+
+  tmp="$(mktemp)"
+  if curl -fsSL --retry 3 --connect-timeout 10 \
+    "$DOTFILES_BASE_URL/$DOTFILES_REF/$rel" -o "$tmp"; then
+    mv "$tmp" "$dest"
+    chmod 0644 "$dest"
+    return 0
+  fi
+
+  rm -f "$tmp"
+  warn "Could not download $rel from $DOTFILES_BASE_URL ($DOTFILES_REF)."
+  return 1
+}
+
+# install_tarball_bin <tarball-url> <binary-name> [destination-dir]
+install_tarball_bin() {
+  local url="$1"
+  local bin="$2"
+  local dest_dir="${3:-$HOME/.local/bin}"
+  local tmp
+  local found
+
+  tmp="$(mktemp -d)"
+  if ! curl -fsSL --retry 3 --connect-timeout 10 "$url" -o "$tmp/download.tar.gz"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tar -xzf "$tmp/download.tar.gz" -C "$tmp"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  found="$(find "$tmp" -maxdepth 2 -type f -name "$bin" -print -quit)"
+  if [[ -z "$found" ]]; then
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  mkdir -p "$dest_dir"
+  install -m 0755 "$found" "$dest_dir/$bin"
+  rm -rf "$tmp"
 }
 
 if [[ ! -d /exe.dev ]]; then
@@ -83,46 +163,63 @@ fi
 # mise use is idempotent: it creates mise.toml when needed, ensures all
 # entries are present, and installs anything that is missing.
 "$MISE_BIN" use --path "$WORKSPACE_DIR/mise.toml" \
-  lsd@latest \
   zellij@latest \
   task@latest \
   neovim@latest
 
-log "Installing bash aliases to $HOME/.bash_aliases"
-# Use a local checkout when available; otherwise fetch from the repo so this
-# script can still be piped in via `ssh ... 'bash -s'`.
-find_local_bash_aliases() {
-  local candidate
-  if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
-    candidate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bash_aliases"
-    if [[ -f "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
+log "Installing lsd and starship to $HOME/.local/bin"
+mkdir -p "$HOME/.local/bin"
+case "$(uname -m)" in
+  x86_64 | amd64) linux_arch="x86_64" ;;
+  aarch64 | arm64) linux_arch="aarch64" ;;
+  *) linux_arch="" ;;
+esac
+
+if [[ -z "$linux_arch" ]]; then
+  warn "Unsupported architecture $(uname -m); skipping lsd and starship."
+else
+  if [[ -x "$HOME/.local/bin/lsd" ]]; then
+    printf 'lsd already installed at %s\n' "$HOME/.local/bin/lsd"
+  else
+    if [[ -z "$LSD_VERSION" ]]; then
+      LSD_VERSION="$(curl -fsSL --retry 3 --connect-timeout 10 \
+        https://api.github.com/repos/lsd-rs/lsd/releases/latest 2>/dev/null |
+        sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' |
+        head -n 1 || true)"
+    fi
+    LSD_VERSION="${LSD_VERSION:-v1.2.0}"
+    lsd_url="https://github.com/lsd-rs/lsd/releases/download/$LSD_VERSION/lsd-$LSD_VERSION-$linux_arch-unknown-linux-gnu.tar.gz"
+    if install_tarball_bin "$lsd_url" lsd; then
+      printf 'lsd installed at %s\n' "$HOME/.local/bin/lsd"
+    else
+      warn "Could not install lsd from $lsd_url."
     fi
   fi
-  for candidate in "$WORKSPACE_DIR/dotfiles/bash_aliases" "$HOME/.dotfiles/bash_aliases"; do
-    if [[ -f "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
 
-if local_aliases="$(find_local_bash_aliases)"; then
-  printf 'Using local bash_aliases from %s\n' "$local_aliases"
-  cp "$local_aliases" "$HOME/.bash_aliases"
-else
-  aliases_tmp="$(mktemp)"
-  if curl -fsSL --retry 3 --connect-timeout 10 \
-    "$DOTFILES_BASE_URL/$DOTFILES_REF/bash_aliases" -o "$aliases_tmp"; then
-    mv "$aliases_tmp" "$HOME/.bash_aliases"
+  if [[ -x "$HOME/.local/bin/starship" ]]; then
+    printf 'starship already installed at %s\n' "$HOME/.local/bin/starship"
   else
-    rm -f "$aliases_tmp"
-    warn "Could not download bash_aliases from $DOTFILES_BASE_URL ($DOTFILES_REF)."
+    starship_url="https://github.com/starship/starship/releases/latest/download/starship-$linux_arch-unknown-linux-gnu.tar.gz"
+    if install_tarball_bin "$starship_url" starship; then
+      printf 'starship installed at %s\n' "$HOME/.local/bin/starship"
+    else
+      warn "Could not install starship from $starship_url."
+    fi
   fi
 fi
+
+log "Installing bash aliases to $HOME/.bash_aliases"
+install_dotfile "bash_aliases" "$HOME/.bash_aliases" || true
 append_once "$HOME/.bashrc" "source ~/.bash_aliases" 'source ~/.bash_aliases'
+
+log "Installing starship config and bash integration"
+install_dotfile "starship.toml" "$HOME/.config/starship.toml" ||
+  warn "Leaving starship config unchanged."
+if [[ -x "$HOME/.local/bin/starship" ]]; then
+  append_once "$HOME/.bashrc" 'starship init bash' 'eval "$(starship init bash)"'
+else
+  warn "starship binary is missing; skipping shell integration."
+fi
 
 log "Writing zellij config to $WORKSPACE_DIR/zellij"
 # Use a local checkout when available; otherwise fetch from the repo so this
@@ -255,6 +352,7 @@ fi
 log "Setup complete"
 printf 'Workspace config: %s/mise.toml\n' "$WORKSPACE_DIR"
 printf 'Bash aliases:     %s (sourced from ~/.bashrc)\n' "$HOME/.bash_aliases"
+printf 'Starship:         %s/.local/bin/starship (sourced from ~/.bashrc)\n' "$HOME"
 printf 'Zellij config:    %s/zellij (linked from ~/.config/zellij)\n' "$WORKSPACE_DIR"
 printf 'Neovim config:    %s\n' "$HOME/.config/nvim"
 printf 'Tidewave CLI:     %s\n' "$HOME/.local/bin/tidewave"
