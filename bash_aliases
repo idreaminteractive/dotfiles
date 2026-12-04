@@ -5,6 +5,9 @@ alias ll="ls -l"
 alias llt="ls --tree"
 alias lla="ls -la"
 
+# Editor
+alias n='nvim'
+
 # Git config
 alias gs='git status -sb'
 

@@ -12,8 +12,10 @@ It:
 - installs [mise](https://mise.jdx.dev) to `~/.local/bin` if missing and activates
   it in `~/.bashrc`
 - creates `/workspace` (using passwordless `sudo` when necessary) with a
-  `mise.toml` containing `zellij`, `task`, and `neovim` (all `latest`) and
+  `mise.toml` containing `lsd`, `zellij`, `task`, and `neovim` (all `latest`) and
   installs them
+- installs `bash_aliases` as `~/.bash_aliases` (from the local checkout when
+  available, otherwise from GitHub) and sources it from `~/.bashrc`
 - copies the zellij config from `zellij/` in this repo (or fetches it from GitHub
   when the script is piped in, controlled by `DOTFILES_REF`, default `main`) to
   `/workspace/zellij` and symlinks `~/.config/zellij` to it

@@ -80,12 +80,49 @@ if [[ ! -d "$WORKSPACE_DIR" || ! -w "$WORKSPACE_DIR" ]]; then
   exit 1
 fi
 
-# mise use is idempotent: it creates mise.toml when needed, ensures all three
+# mise use is idempotent: it creates mise.toml when needed, ensures all
 # entries are present, and installs anything that is missing.
 "$MISE_BIN" use --path "$WORKSPACE_DIR/mise.toml" \
+  lsd@latest \
   zellij@latest \
   task@latest \
   neovim@latest
+
+log "Installing bash aliases to $HOME/.bash_aliases"
+# Use a local checkout when available; otherwise fetch from the repo so this
+# script can still be piped in via `ssh ... 'bash -s'`.
+find_local_bash_aliases() {
+  local candidate
+  if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    candidate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bash_aliases"
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+  for candidate in "$WORKSPACE_DIR/dotfiles/bash_aliases" "$HOME/.dotfiles/bash_aliases"; do
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if local_aliases="$(find_local_bash_aliases)"; then
+  printf 'Using local bash_aliases from %s\n' "$local_aliases"
+  cp "$local_aliases" "$HOME/.bash_aliases"
+else
+  aliases_tmp="$(mktemp)"
+  if curl -fsSL --retry 3 --connect-timeout 10 \
+    "$DOTFILES_BASE_URL/$DOTFILES_REF/bash_aliases" -o "$aliases_tmp"; then
+    mv "$aliases_tmp" "$HOME/.bash_aliases"
+  else
+    rm -f "$aliases_tmp"
+    warn "Could not download bash_aliases from $DOTFILES_BASE_URL ($DOTFILES_REF)."
+  fi
+fi
+append_once "$HOME/.bashrc" "source ~/.bash_aliases" 'source ~/.bash_aliases'
 
 log "Writing zellij config to $WORKSPACE_DIR/zellij"
 # Use a local checkout when available; otherwise fetch from the repo so this
@@ -217,6 +254,7 @@ fi
 
 log "Setup complete"
 printf 'Workspace config: %s/mise.toml\n' "$WORKSPACE_DIR"
+printf 'Bash aliases:     %s (sourced from ~/.bashrc)\n' "$HOME/.bash_aliases"
 printf 'Zellij config:    %s/zellij (linked from ~/.config/zellij)\n' "$WORKSPACE_DIR"
 printf 'Neovim config:    %s\n' "$HOME/.config/nvim"
 printf 'Tidewave CLI:     %s\n' "$HOME/.local/bin/tidewave"
