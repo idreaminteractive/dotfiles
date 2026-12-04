@@ -123,6 +123,38 @@ install_tarball_bin() {
   rm -rf "$tmp"
 }
 
+# System packages that are not part of the base image. Only the missing ones
+# are installed, so re-running this script is cheap.
+APT_PACKAGES="${APT_PACKAGES:-inotify-tools}"
+
+install_apt_packages() {
+  local pkg
+  local missing=()
+
+  for pkg in $APT_PACKAGES; do
+    if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -Fq 'install ok installed'; then
+      missing+=("$pkg")
+    fi
+  done
+
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    printf '%s already installed.\n' "$APT_PACKAGES"
+    return 0
+  fi
+
+  printf 'Installing %s with apt.\n' "${missing[*]}"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+  else
+    warn "cannot install ${missing[*]}: apt needs root and sudo is not available without a password."
+    return 0
+  fi
+}
+
 # exe.dev VMs ship a Docker runtime, so there is nothing to install. This only
 # populates the DOCKER array (docker, or sudo docker when the socket is not
 # accessible to the current user) and waits for the daemon to be reachable.
@@ -218,6 +250,9 @@ for cmd in curl git; do
     exit 1
   fi
 done
+
+log "Installing system packages"
+install_apt_packages
 
 log "Installing mise"
 if command -v mise >/dev/null 2>&1; then
