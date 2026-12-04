@@ -3,7 +3,11 @@
 
 set -Eeuo pipefail
 
-PROJECTS_DIR="${PROJECTS_DIR:-$HOME/projects}"
+WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
+DOTFILES_BASE_URL="${DOTFILES_BASE_URL:-https://raw.githubusercontent.com/idreaminteractive/dotfiles}"
+DOTFILES_REF="${DOTFILES_REF:-main}"
+NVIM_REPO="${NVIM_REPO:-https://github.com/idreaminteractive/lazyvimstarter}"
+TIDEWAVE_URL="${TIDEWAVE_URL:-https://github.com/tidewave-ai/tidewave_app/releases/latest/download/tidewave-cli-x86_64-unknown-linux-gnu}"
 REFLECTION_URL="https://reflection.int.exe.xyz"
 
 log() {
@@ -30,10 +34,12 @@ if [[ ! -d /exe.dev ]]; then
   exit 1
 fi
 
-if ! command -v curl >/dev/null 2>&1; then
-  printf 'error: curl is required.\n' >&2
-  exit 1
-fi
+for cmd in curl git; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    printf 'error: %s is required.\n' "$cmd" >&2
+    exit 1
+  fi
+done
 
 log "Installing mise"
 if command -v mise >/dev/null 2>&1; then
@@ -55,14 +61,97 @@ append_once "$HOME/.bashrc" "mise activate bash" \
   'eval "$(~/.local/bin/mise activate bash)"'
 "$MISE_BIN" --version
 
-log "Creating $PROJECTS_DIR and installing project tools"
-mkdir -p "$PROJECTS_DIR"
+log "Creating $WORKSPACE_DIR and installing project tools"
+mkdir -p "$WORKSPACE_DIR"
 # mise use is idempotent: it creates mise.toml when needed, ensures all three
 # entries are present, and installs anything that is missing.
-"$MISE_BIN" use --path "$PROJECTS_DIR/mise.toml" \
+"$MISE_BIN" use --path "$WORKSPACE_DIR/mise.toml" \
   zellij@latest \
   task@latest \
   neovim@latest
+
+log "Writing zellij config to $WORKSPACE_DIR/zellij"
+# Use a local checkout when available; otherwise fetch from the repo so this
+# script can still be piped in via `ssh ... 'bash -s'`.
+find_local_zellij() {
+  local candidate
+  if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    candidate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ -d "$candidate/zellij" ]]; then
+      printf '%s\n' "$candidate/zellij"
+      return 0
+    fi
+  fi
+  for candidate in "$WORKSPACE_DIR/dotfiles/zellij" "$HOME/.dotfiles/zellij"; do
+    if [[ -d "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+zellij_dir="$WORKSPACE_DIR/zellij"
+zellij_files=(config.kdl layouts/editor.kdl layouts/terminal.kdl)
+if local_zellij="$(find_local_zellij)"; then
+  printf 'Using local zellij config from %s\n' "$local_zellij"
+  mkdir -p "$zellij_dir"
+  cp -a "$local_zellij/." "$zellij_dir/"
+else
+  tmp_zellij="$(mktemp -d)"
+  fetched=1
+  for file in "${zellij_files[@]}"; do
+    mkdir -p "$tmp_zellij/$(dirname "$file")"
+    if ! curl -fsSL --retry 3 --connect-timeout 10 \
+      "$DOTFILES_BASE_URL/$DOTFILES_REF/zellij/$file" -o "$tmp_zellij/$file"; then
+      warn "Could not download zellij/$file from $DOTFILES_BASE_URL ($DOTFILES_REF)."
+      fetched=0
+      break
+    fi
+  done
+  if [[ "$fetched" -eq 1 ]]; then
+    mkdir -p "$zellij_dir"
+    cp -a "$tmp_zellij/." "$zellij_dir/"
+  else
+    warn "Leaving $zellij_dir unchanged."
+  fi
+  rm -rf "$tmp_zellij"
+fi
+
+if [[ -d "$zellij_dir" ]]; then
+  mkdir -p "$HOME/.config"
+  # Point zellij at the config so it is actually used.
+  if [[ -L "$HOME/.config/zellij" || ! -e "$HOME/.config/zellij" ]]; then
+    ln -sfn "$zellij_dir" "$HOME/.config/zellij"
+  else
+    warn "$HOME/.config/zellij already exists and is not a symlink; leaving it unchanged."
+  fi
+fi
+
+log "Installing Neovim config"
+if [[ -d "$HOME/.config/nvim/.git" ]]; then
+  if ! git -C "$HOME/.config/nvim" pull --ff-only; then
+    warn "Could not update $HOME/.config/nvim; leaving it as-is."
+  fi
+elif [[ -e "$HOME/.config/nvim" ]]; then
+  warn "$HOME/.config/nvim exists and is not a git checkout; leaving it unchanged."
+else
+  mkdir -p "$HOME/.config"
+  if ! git clone "$NVIM_REPO" "$HOME/.config/nvim"; then
+    warn "Could not clone $NVIM_REPO."
+  fi
+fi
+
+log "Installing tidewave CLI"
+mkdir -p "$HOME/.local/bin"
+tidewave_tmp="$(mktemp)"
+if curl -fL --retry 3 --connect-timeout 10 "$TIDEWAVE_URL" -o "$tidewave_tmp"; then
+  mv "$tidewave_tmp" "$HOME/.local/bin/tidewave"
+  chmod +x "$HOME/.local/bin/tidewave"
+else
+  rm -f "$tidewave_tmp"
+  warn "Could not download the tidewave CLI from $TIDEWAVE_URL."
+fi
 
 log "Checking exe.dev integrations"
 if ! command -v python3 >/dev/null 2>&1; then
@@ -110,5 +199,8 @@ for integration in found:
 fi
 
 log "Setup complete"
-printf 'Project config: %s/mise.toml\n' "$PROJECTS_DIR"
+printf 'Workspace config: %s/mise.toml\n' "$WORKSPACE_DIR"
+printf 'Zellij config:    %s/zellij (linked from ~/.config/zellij)\n' "$WORKSPACE_DIR"
+printf 'Neovim config:    %s\n' "$HOME/.config/nvim"
+printf 'Tidewave CLI:     %s\n' "$HOME/.local/bin/tidewave"
 printf 'Open a new shell (or run: source ~/.bashrc) to activate mise and its shims.\n'

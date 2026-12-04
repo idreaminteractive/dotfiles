@@ -11,8 +11,15 @@ It:
 
 - installs [mise](https://mise.jdx.dev) to `~/.local/bin` if missing and activates
   it in `~/.bashrc`
-- creates `~/projects` with a `mise.toml` containing `zellij`, `task`, and
+- creates `/workspace` with a `mise.toml` containing `zellij`, `task`, and
   `neovim` (all `latest`) and installs them
+- copies the zellij config from `zellij/` in this repo (or fetches it from GitHub
+  when the script is piped in, controlled by `DOTFILES_REF`, default `main`) to
+  `/workspace/zellij` and symlinks `~/.config/zellij` to it
+- clones the LazyVim starter nvim config to `~/.config/nvim`, updating it with a
+  fast-forward pull if it is already there
+- installs the [tidewave CLI](https://github.com/tidewave-ai/tidewave_app) to
+  `~/.local/bin`
 - checks the VM's attached exe.dev integrations for the `bb` HTTP proxy and the
   GitHub integration, exporting `GH_HOST=github.int.exe.xyz` when GitHub is
   attached, and printing the fix when either is missing
