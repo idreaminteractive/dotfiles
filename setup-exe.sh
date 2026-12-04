@@ -62,7 +62,24 @@ append_once "$HOME/.bashrc" "mise activate bash" \
 "$MISE_BIN" --version
 
 log "Creating $WORKSPACE_DIR and installing project tools"
-mkdir -p "$WORKSPACE_DIR"
+if [[ ! -d "$WORKSPACE_DIR" || ! -w "$WORKSPACE_DIR" ]]; then
+  if [[ ! -e "$WORKSPACE_DIR" ]]; then
+    mkdir -p "$WORKSPACE_DIR" 2>/dev/null || true
+  fi
+
+  if [[ ! -d "$WORKSPACE_DIR" || ! -w "$WORKSPACE_DIR" ]] && \
+    command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo mkdir -p "$WORKSPACE_DIR"
+    sudo chown "$(id -u):$(id -g)" "$WORKSPACE_DIR"
+  fi
+fi
+
+if [[ ! -d "$WORKSPACE_DIR" || ! -w "$WORKSPACE_DIR" ]]; then
+  printf 'error: cannot create or write to %s.\n' "$WORKSPACE_DIR" >&2
+  printf 'Set WORKSPACE_DIR to a writable directory (for example, $HOME/workspace).\n' >&2
+  exit 1
+fi
+
 # mise use is idempotent: it creates mise.toml when needed, ensures all three
 # entries are present, and installs anything that is missing.
 "$MISE_BIN" use --path "$WORKSPACE_DIR/mise.toml" \
