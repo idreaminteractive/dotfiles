@@ -6,9 +6,6 @@ layout {
         }
     }
 
-    tab name="editor" focus=true {
-            pane  command="nvim" //{
-    }
     tab name="terminal" {
         pane borderless=true
     }
@@ -17,9 +14,6 @@ layout {
         pane borderless=true
     }
 
-    tab name="another_terminal" {
-        pane borderless=true
-    }
 }
 
 keybinds {
