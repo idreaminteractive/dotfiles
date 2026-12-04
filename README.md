@@ -25,6 +25,15 @@ It:
   fast-forward pull if it is already there
 - installs the [tidewave CLI](https://github.com/tidewave-ai/tidewave_app) to
   `~/.local/bin`
+- makes sure a Postgres server with [pgvector](https://github.com/pgvector/pgvector)
+  is running in Docker: container `pgvector` (override with
+  `POSTGRES_CONTAINER`) from image `pgvector/pgvector:pg18-trixie` (override with
+  `POSTGRES_IMAGE`), listening on `127.0.0.1:5432` (override with
+  `POSTGRES_PORT`) with a `pgvector-data` volume (override with
+  `POSTGRES_VOLUME`) and the `vector` extension enabled in the default database
+  (`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB` all default to `postgres`).
+  An existing container is reused and started rather than recreated, so data
+  survives re-runs
 - checks the VM's attached exe.dev integrations for the `bb` HTTP proxy and the
   GitHub integration, exporting `GH_HOST=github.int.exe.xyz` when GitHub is
   attached, and printing the fix when either is missing

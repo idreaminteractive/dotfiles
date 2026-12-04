@@ -11,6 +11,20 @@ TIDEWAVE_URL="${TIDEWAVE_URL:-https://github.com/tidewave-ai/tidewave_app/releas
 REFLECTION_URL="https://reflection.int.exe.xyz"
 LSD_VERSION="${LSD_VERSION:-}"
 
+# Postgres + pgvector, running in Docker.
+POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-pgvector}"
+POSTGRES_IMAGE="${POSTGRES_IMAGE:-pgvector/pgvector:pg18-trixie}"
+POSTGRES_USER="${POSTGRES_USER:-postgres}"
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-postgres}"
+POSTGRES_DB="${POSTGRES_DB:-postgres}"
+POSTGRES_PORT="${POSTGRES_PORT:-5432}"
+POSTGRES_VOLUME="${POSTGRES_VOLUME:-pgvector-data}"
+# postgres:18 keeps PGDATA in /var/lib/postgresql/<major>/docker and declares
+# that parent directory as its volume, so pg18+ images want the parent mounted.
+POSTGRES_MOUNT="${POSTGRES_MOUNT:-/var/lib/postgresql}"
+
+DOCKER=()
+
 log() {
   printf '\n==> %s\n' "$*"
 }
@@ -107,6 +121,90 @@ install_tarball_bin() {
   mkdir -p "$dest_dir"
   install -m 0755 "$found" "$dest_dir/$bin"
   rm -rf "$tmp"
+}
+
+# exe.dev VMs ship a Docker runtime, so there is nothing to install. This only
+# populates the DOCKER array (docker, or sudo docker when the socket is not
+# accessible to the current user) and waits for the daemon to be reachable.
+ensure_docker() {
+  if docker info >/dev/null 2>&1; then
+    DOCKER=(docker)
+    return 0
+  fi
+
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n systemctl start docker >/dev/null 2>&1 || true
+    for _ in $(seq 1 15); do
+      if sudo -n docker info >/dev/null 2>&1; then
+        DOCKER=(sudo docker)
+        return 0
+      fi
+      sleep 1
+    done
+  fi
+
+  warn "cannot talk to the Docker daemon; skipping Postgres."
+  return 1
+}
+
+ensure_postgres() {
+  if ! ensure_docker; then
+    return 0
+  fi
+
+  if "${DOCKER[@]}" container inspect "$POSTGRES_CONTAINER" >/dev/null 2>&1; then
+    printf 'Container %s already exists; reusing it.\n' "$POSTGRES_CONTAINER"
+    if [[ "$("${DOCKER[@]}" inspect -f '{{.State.Running}}' "$POSTGRES_CONTAINER")" != "true" ]]; then
+      if "${DOCKER[@]}" start "$POSTGRES_CONTAINER" >/dev/null; then
+        printf 'Started existing container %s.\n' "$POSTGRES_CONTAINER"
+      else
+        warn "Could not start existing container $POSTGRES_CONTAINER."
+        return 0
+      fi
+    fi
+  else
+    printf 'Starting %s as %s\n' "$POSTGRES_IMAGE" "$POSTGRES_CONTAINER"
+    if ! "${DOCKER[@]}" run -d \
+      --name "$POSTGRES_CONTAINER" \
+      --restart unless-stopped \
+      -e "POSTGRES_USER=$POSTGRES_USER" \
+      -e "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" \
+      -e "POSTGRES_DB=$POSTGRES_DB" \
+      -p "127.0.0.1:$POSTGRES_PORT:5432" \
+      -v "$POSTGRES_VOLUME:$POSTGRES_MOUNT" \
+      "$POSTGRES_IMAGE" >/dev/null; then
+      warn "Could not start the $POSTGRES_IMAGE container."
+      warn "If the port is taken, re-run with POSTGRES_PORT=<free-port>."
+      return 0
+    fi
+  fi
+
+  postgres_ready=0
+  for _ in $(seq 1 30); do
+    if "${DOCKER[@]}" exec "$POSTGRES_CONTAINER" \
+      pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q >/dev/null 2>&1; then
+      postgres_ready=1
+      break
+    fi
+    sleep 1
+  done
+
+  if [[ "$postgres_ready" -ne 1 ]]; then
+    warn "$POSTGRES_CONTAINER did not become ready in time; check: docker logs $POSTGRES_CONTAINER"
+    return 0
+  fi
+
+  if "${DOCKER[@]}" exec "$POSTGRES_CONTAINER" \
+    psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+    'CREATE EXTENSION IF NOT EXISTS vector' >/dev/null 2>&1; then
+    vector_version="$("${DOCKER[@]}" exec "$POSTGRES_CONTAINER" \
+      psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+      "SELECT extversion FROM pg_extension WHERE extname = 'vector'" 2>/dev/null | tr -d '[:space:]')"
+    printf 'pgvector ready (version %s) on 127.0.0.1:%s.\n' \
+      "${vector_version:-unknown}" "$POSTGRES_PORT"
+  else
+    warn "Postgres is up but the vector extension could not be enabled."
+  fi
 }
 
 if [[ ! -d /exe.dev ]]; then
@@ -305,6 +403,9 @@ else
   warn "Could not download the tidewave CLI from $TIDEWAVE_URL."
 fi
 
+log "Starting Postgres with pgvector in Docker"
+ensure_postgres
+
 log "Checking exe.dev integrations"
 if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 is unavailable; cannot inspect attached integrations."
@@ -357,4 +458,6 @@ printf 'Starship:         %s/.local/bin/starship (sourced from ~/.bashrc)\n' "$H
 printf 'Zellij config:    %s/zellij (linked from ~/.config/zellij)\n' "$WORKSPACE_DIR"
 printf 'Neovim config:    %s\n' "$HOME/.config/nvim"
 printf 'Tidewave CLI:     %s\n' "$HOME/.local/bin/tidewave"
+printf 'Postgres:         %s (127.0.0.1:%s, image %s)\n' \
+  "$POSTGRES_CONTAINER" "$POSTGRES_PORT" "$POSTGRES_IMAGE"
 printf 'Open a new shell (or run: source ~/.bashrc) to activate mise and its shims.\n'
