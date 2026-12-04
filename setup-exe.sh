@@ -165,7 +165,8 @@ fi
 "$MISE_BIN" use --path "$WORKSPACE_DIR/mise.toml" \
   zellij@latest \
   task@latest \
-  neovim@latest
+  neovim@latest \
+  lazygit@latest
 
 log "Installing lsd and starship to $HOME/.local/bin"
 mkdir -p "$HOME/.local/bin"

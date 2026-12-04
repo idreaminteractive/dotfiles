@@ -12,8 +12,8 @@ It:
 - installs [mise](https://mise.jdx.dev) to `~/.local/bin` if missing and activates
   it in `~/.bashrc`
 - creates `/workspace` (using passwordless `sudo` when necessary) with a
-  `mise.toml` containing `zellij`, `task`, and `neovim` (all `latest`) and
-  installs them
+  `mise.toml` containing `zellij`, `task`, `neovim`, and `lazygit` (all
+  `latest`) and installs them
 - installs `lsd` and [starship](https://starship.rs) into `~/.local/bin` (only on
   exe.dev, where this script runs) and wires `starship` into `~/.bashrc`
 - installs `bash_aliases` as `~/.bash_aliases` (from the local checkout when
